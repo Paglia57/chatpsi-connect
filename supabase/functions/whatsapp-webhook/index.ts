@@ -4,6 +4,7 @@ import { chat } from "../_shared/llm/index.ts";
 import { fetchWhatsappMedia } from "../_shared/media/whatsappMedia.ts";
 import { audioToText, documentToText, imageToText } from "../_shared/media/toText.ts";
 import { sendText } from "../_shared/wa/messaging.ts";
+import { candidatesFor } from "../_shared/wa/phone.ts";
 import { getSession, logWaMessage, patchSession } from "../_shared/wa/repo.ts";
 import { type ConversationInput, handleConversation } from "../_shared/wa/state.ts";
 
@@ -15,6 +16,9 @@ const corsHeaders = {
 
 // Persona de vendas (não cadastrados). O clínico vive na máquina de estado.
 const VENDAS_PERSONA = 'vendas';
+const PROCESSING_ERROR_MESSAGE =
+  'Recebi sua mensagem, mas tive uma instabilidade para processá-la agora. ' +
+  'Por favor, tente novamente em alguns instantes.';
 
 // --- Signature validation (X-Hub-Signature-256) ---
 
@@ -100,19 +104,6 @@ function extractMessages(payload: any): IncomingMessage[] {
     }
   }
   return out;
-}
-
-// --- Identidade: normalização do 9º dígito brasileiro ---
-
-/** Formas plausíveis de um número BR para casar com profiles.whatsapp (com e sem o 9). */
-function candidatesFor(from: string): string[] {
-  const digits = from.replace(/\D/g, '');
-  const forms = new Set<string>();
-  forms.add(digits);
-  if (digits.length >= 4 && digits[4] !== '9') forms.add(digits.slice(0, 4) + '9' + digits.slice(4));
-  if (digits.length >= 5 && digits[4] === '9') forms.add(digits.slice(0, 4) + digits.slice(5));
-  for (const f of Array.from(forms)) forms.add('+' + f);
-  return Array.from(forms);
 }
 
 // --- Resolução de mídia em texto (mantém os bytes do áudio p/ upload) ---
@@ -279,6 +270,15 @@ serve(async (req) => {
             payload: { to: msg.from },
             error: err instanceof Error ? err.message : String(err),
           });
+          try {
+            await sendText(msg.from, PROCESSING_ERROR_MESSAGE);
+            await logWaMessage(supabase, msg.from, 'ai', PROCESSING_ERROR_MESSAGE);
+          } catch (fallbackErr) {
+            console.error(
+              'Error sending processing fallback:',
+              fallbackErr instanceof Error ? fallbackErr.message : fallbackErr,
+            );
+          }
         }
       }
     })();

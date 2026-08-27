@@ -4,10 +4,14 @@
 
 export type LlmBackend = "assistants" | "responses";
 
-/** Backend ativo. Default 'assistants' (comportamento atual) até validar a Responses. */
+/** Assistants foi desligada em 26/08/2026. Toda configuração converge para Responses. */
+export function resolveBackend(_value: string | undefined): LlmBackend {
+  return "responses";
+}
+
+/** Backend ativo. Responses é obrigatório desde o desligamento da Assistants API. */
 export function getBackend(): LlmBackend {
-  const v = (Deno.env.get("LLM_BACKEND") ?? "assistants").trim().toLowerCase();
-  return v === "responses" ? "responses" : "assistants";
+  return resolveBackend(Deno.env.get("LLM_BACKEND"));
 }
 
 /** Modelo default para a Responses API quando a persona não traz model_hint. */

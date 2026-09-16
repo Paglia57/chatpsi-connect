@@ -25,14 +25,34 @@ export default function StepCelebration({ evolutionContent, onFinish }: StepCele
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 }, colors: ['#0d9488', '#ec4899', '#f59e0b'] });
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    try {
+      const animation = confetti({
+        particleCount: 60,
+        spread: 70,
+        origin: { y: 0.6 },
+        colors: ['#0d9488', '#ec4899', '#f59e0b'],
+      });
+
+      animation?.catch((error) => {
+        console.warn('A animação de conclusão não pôde ser exibida.', error);
+      });
+    } catch (error) {
+      // A celebração é decorativa e nunca deve impedir o acesso ao resultado.
+      console.warn('A animação de conclusão não pôde ser iniciada.', error);
+    }
   }, []);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(evolutionContent);
-    setCopied(true);
-    toast.success('Evolução copiada!');
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(evolutionContent);
+      setCopied(true);
+      toast.success('Evolução copiada!');
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error('Não foi possível copiar. Selecione o texto manualmente.');
+    }
   };
 
   const parsed = parseEvolutionContent(evolutionContent);

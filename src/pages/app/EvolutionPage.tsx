@@ -12,6 +12,19 @@ import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 import { FileText } from "lucide-react";
 
+interface EvolutionGenerateData {
+  approach: string;
+  patient_initials: string;
+  session_number: number | null;
+  session_duration: string;
+  session_type: string;
+  input_type: "audio" | "text";
+  input_content: string;
+  audio_file?: File;
+  patient_id?: string;
+  plan_id?: string;
+}
+
 export default function EvolutionPage() {
   const { user, profile, refreshProfile } = useAuth();
   const { tourActive } = (useOutletContext<{ tourActive?: boolean }>() || {});
@@ -19,7 +32,7 @@ export default function EvolutionPage() {
   const [evolutionContent, setEvolutionContent] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const lastParamsRef = useRef<any>(null);
+  const lastParamsRef = useRef<EvolutionGenerateData | null>(null);
   const improveChatRef = useRef<HTMLDivElement>(null);
   const hasAutoScrolledRef = useRef(false);
   const trial = useTrialLimit("evolutions", 2);
@@ -40,25 +53,14 @@ export default function EvolutionPage() {
     improveChatRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const handleGenerate = async (data: {
-    approach: string;
-    patient_initials: string;
-    session_number: number | null;
-    session_duration: string;
-    session_type: string;
-    input_type: "audio" | "text";
-    input_content: string;
-    audio_file?: File;
-    patient_id?: string;
-    plan_id?: string;
-  }) => {
+  const handleGenerate = async (data: EvolutionGenerateData) => {
     if (!user) return;
     setIsGenerating(true);
     setEvolutionContent("");
     lastParamsRef.current = data;
 
     try {
-      let inputContent = data.input_content;
+      const inputContent = data.input_content;
 
       // Conexão com o planejamento: se o psicólogo optou por partir do plano, envia o contexto.
       let planContext: string | null = null;
@@ -151,7 +153,7 @@ export default function EvolutionPage() {
       }
 
       if (buffer.trim()) {
-        for (let raw of buffer.split("\n")) {
+        for (const raw of buffer.split("\n")) {
           if (!raw || !raw.startsWith("data: ")) continue;
           const j = raw.slice(6).trim();
           if (j === "[DONE]") continue;
@@ -162,10 +164,16 @@ export default function EvolutionPage() {
               fullText += c;
               setEvolutionContent(fullText);
             }
-          } catch {}
+          } catch {
+            // Ignore an incomplete final SSE chunk.
+          }
         }
       }
-    } catch (err: any) {
+
+      if (!fullText.trim()) {
+        throw new Error("A geração terminou sem conteúdo");
+      }
+    } catch (err: unknown) {
       console.error(err);
       toast.error("Não foi possível gerar a evolução. Verifique sua conexão e tente novamente.");
     } finally {
@@ -206,7 +214,7 @@ export default function EvolutionPage() {
       }
       toast.success("Evolução salva no prontuário!");
       trial.refetch();
-    } catch (err: any) {
+    } catch {
       toast.error("Não foi possível salvar a evolução. Tente novamente em alguns instantes.");
     } finally {
       setIsSaving(false);
@@ -229,7 +237,7 @@ export default function EvolutionPage() {
           isLoading={trial.isLoading}
         />
       )}
-      {!guideDismissed && (!(profile?.seen_guides as any)?.evolution || tourActive) ? (
+      {!guideDismissed && (!profile?.seen_guides?.evolution || tourActive) ? (
         <FirstTimeGuide
           guideKey="evolution"
           icon={<FileText className="h-8 w-8 text-primary" />}
@@ -249,7 +257,7 @@ export default function EvolutionPage() {
           onDismiss={async () => {
             setGuideDismissed(true);
             if (user && !tourActive) {
-              const current = (profile?.seen_guides as any) || {};
+              const current = profile?.seen_guides || {};
               await supabase.from('profiles').update({ seen_guides: { ...current, evolution: true } }).eq('user_id', user.id);
               await refreshProfile();
             }
@@ -257,7 +265,7 @@ export default function EvolutionPage() {
           onExampleClick={(text) => {
             setGuideDismissed(true);
             if (user && !tourActive) {
-              const current = (profile?.seen_guides as any) || {};
+              const current = profile?.seen_guides || {};
               supabase.from('profiles').update({ seen_guides: { ...current, evolution: true } }).eq('user_id', user.id).then(() => refreshProfile());
             }
           }}

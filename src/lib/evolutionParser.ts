@@ -3,16 +3,22 @@ export interface ParsedLine {
   content: string;
 }
 
-export function parseEvolutionContent(content: string): ParsedLine[] {
-  if (!content) return [];
-  return content.split("\n").map(line => {
+export function normalizeEvolutionContent(content: unknown): string {
+  return typeof content === 'string' ? content : '';
+}
+
+export function parseEvolutionContent(content: unknown): ParsedLine[] {
+  const normalizedContent = normalizeEvolutionContent(content);
+
+  if (!normalizedContent) return [];
+  return normalizedContent.split("\n").map(line => {
     const trimmed = line.trim();
     if (!trimmed) return { type: 'empty', content: '' };
     if (trimmed === "---") return { type: 'separator', content: '' };
     if (trimmed.startsWith("EVOLUÇÃO CLÍNICA") || trimmed.startsWith("# ")) {
       return { type: 'title', content: trimmed.replace(/^#\s*/, '') };
     }
-    if (/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ\s\/]+$/.test(trimmed) && trimmed.length > 3) {
+    if (/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ\s/]+$/.test(trimmed) && trimmed.length > 3) {
       return { type: 'heading', content: trimmed };
     }
     if (trimmed.startsWith("Data:") || trimmed.startsWith("Paciente:")) {
@@ -22,21 +28,22 @@ export function parseEvolutionContent(content: string): ParsedLine[] {
   });
 }
 
-export function getContentPreview(content: string | null, maxLength = 150): string {
-  if (!content) return '';
-  const lines = content.split("\n");
+export function getContentPreview(content: unknown, maxLength = 150): string {
+  const normalizedContent = normalizeEvolutionContent(content);
+  if (!normalizedContent) return '';
+  const lines = normalizedContent.split("\n");
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed || trimmed === "---") continue;
-    if (/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ\s\/]+$/.test(trimmed) && trimmed.length > 3) continue;
+    if (/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ\s/]+$/.test(trimmed) && trimmed.length > 3) continue;
     if (trimmed.startsWith("EVOLUÇÃO CLÍNICA") || trimmed.startsWith("# ")) continue;
     if (trimmed.startsWith("Data:") || trimmed.startsWith("Paciente:")) continue;
     return trimmed.length > maxLength ? trimmed.slice(0, maxLength) + '...' : trimmed;
   }
-  return content.slice(0, maxLength) + '...';
+  return normalizedContent.slice(0, maxLength) + '...';
 }
 
-export function exportEvolutionPdf(content: string) {
+export function exportEvolutionPdf(content: unknown) {
   const printWindow = window.open("", "_blank");
   if (!printWindow) return;
   printWindow.document.write(`

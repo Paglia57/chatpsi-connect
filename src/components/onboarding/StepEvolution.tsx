@@ -98,7 +98,7 @@ export default function StepEvolution({ selectedApproach, createdPatient, onNext
       const token = session.data.session?.access_token;
       if (!token) throw new Error('Sessão expirada');
 
-      let body: Record<string, any> = {
+      let body: Record<string, unknown> = {
         approach: selectedApproach,
         patient_initials: createdPatient?.initials || 'Paciente',
         session_number: sessionNumber ? parseInt(sessionNumber) : null,
@@ -174,14 +174,17 @@ export default function StepEvolution({ selectedApproach, createdPatient, onNext
             const p = JSON.parse(j);
             const c = p.choices?.[0]?.delta?.content;
             if (c) fullText += c;
-          } catch {}
+          } catch {
+            // Ignore an incomplete final SSE chunk.
+          }
         }
       }
 
       if (!fullText) throw new Error('Nenhum conteúdo gerado');
 
-      // Save evolution
-      await supabase.from('evolutions').insert({
+      // Save evolution before advancing. If persistence fails, keep the user on
+      // this step so the generated content is not presented as safely stored.
+      const { error: evolutionError } = await supabase.from('evolutions').insert({
         user_id: user.id,
         patient_initials: createdPatient?.initials || 'Paciente',
         session_number: sessionNumber ? parseInt(sessionNumber) : null,
@@ -193,14 +196,26 @@ export default function StepEvolution({ selectedApproach, createdPatient, onNext
         output_content: fullText,
         patient_id: createdPatient?.id || null,
       });
+      if (evolutionError) throw evolutionError;
 
-      // Update onboarding step
-      await supabase.from('profiles').update({ onboarding_step: 3 }).eq('user_id', user.id);
+      // The first evolution is the last required onboarding action. Persist the
+      // completion before mounting the celebration screen so a refresh never
+      // sends the user back to this form after a successful save.
+      const { error: onboardingError } = await supabase.from('profiles').update({
+        onboarding_step: 4,
+        has_completed_onboarding: true,
+      }).eq('user_id', user.id);
+
+      if (onboardingError) {
+        console.warn('A evolução foi salva, mas o onboarding não pôde ser finalizado.', {
+          code: onboardingError.code,
+        });
+      }
 
       onNext(fullText);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      toast.error(err.message || 'Erro ao gerar evolução');
+      toast.error(err instanceof Error ? err.message : 'Erro ao gerar evolução');
     } finally {
       setIsGenerating(false);
     }

@@ -4,19 +4,19 @@ import { AutoTextarea } from '@/components/ui/auto-textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Send, Bot, User as UserIcon, RefreshCw, Sparkles, Lightbulb, Target, Lock, RotateCcw } from 'lucide-react';
 import FirstTimeGuide from '@/components/ui/FirstTimeGuide';
-import TrialLimitBanner from '@/components/ui/TrialLimitBanner';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { useTrialLimit } from '@/hooks/useTrialLimit';
 
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { formatMessageContent } from '@/lib/utils';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useOutletContext } from 'react-router-dom';
+import { PlanoResultCard } from './PlanoResultCard';
+import { asPlanoSearchResponse } from './plano-contracts';
 interface PlanoMessage {
   id: string;
   input_text: string;
-  response_json: any;
+  response_json: unknown;
   created_at: string;
   error_message?: string | null;
 }
@@ -38,11 +38,16 @@ const BuscaPlanoInterface = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [fetchingHistory, setFetchingHistory] = useState(true);
-  const [pendingReset, setPendingReset] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const trial = useTrialLimit('plano_chat_history', 3);
+  const isSubscribed = Boolean(profile?.subscription_active);
+  const seenGuides = (profile?.seen_guides ?? {}) as Record<string, boolean>;
   const fetchHistory = useCallback(async () => {
-    if (!user) return;
+    if (!user || !profile) return;
+    if (!profile.subscription_active) {
+      setMessages([]);
+      setFetchingHistory(false);
+      return;
+    }
     setFetchingHistory(true);
     try {
       const {
@@ -63,7 +68,7 @@ const BuscaPlanoInterface = () => {
     } finally {
       setFetchingHistory(false);
     }
-  }, [user, toast]);
+  }, [user, profile, toast]);
   useEffect(() => {
     fetchHistory();
   }, [fetchHistory]);
@@ -78,10 +83,10 @@ const BuscaPlanoInterface = () => {
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMessage.trim() || isLoading || !user) return;
-    if (trial.hasReachedLimit) {
+    if (!isSubscribed) {
       toast({
-        title: "Limite atingido",
-        description: "Limite de buscas atingido este mês. Assine para continuar pesquisando.",
+        title: "Assinatura necessária",
+        description: "Ative sua assinatura para buscar planos de ação.",
         variant: "destructive"
       });
       return;
@@ -91,11 +96,7 @@ const BuscaPlanoInterface = () => {
     setShowSuggestions(false);
     setIsLoading(true);
     try {
-      const body: any = { input_text: messageText };
-      if (pendingReset) {
-        body.reset_thread = true;
-        setPendingReset(false);
-      }
+      const body = { request_id: crypto.randomUUID(), input_text: messageText };
       const {
         data,
         error
@@ -103,17 +104,17 @@ const BuscaPlanoInterface = () => {
         body,
       });
       if (error) throw error;
-      if (!data.success) {
-        throw new Error(data.error || 'Erro ao processar mensagem');
-      }
+      const response = asPlanoSearchResponse(data);
+      if (!response) throw new Error('Resposta inválida do serviço de busca');
       await fetchHistory();
-      trial.refetch();
       toast({
-        title: "Resposta recebida",
-        description: "Plano de ação processado com sucesso!",
+        title: response.status === 'ok' ? "Planos encontrados" : "Nenhum plano encontrado",
+        description: response.status === 'ok'
+          ? `${response.results.length} ${response.results.length === 1 ? 'resultado' : 'resultados'} para sua consulta.`
+          : response.message,
         variant: "default"
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error sending message:', error);
       toast({
         title: "Não foi possível processar sua solicitação",
@@ -141,11 +142,10 @@ const BuscaPlanoInterface = () => {
   }
   const handleResetThread = () => {
     setMessages([]);
-    setPendingReset(true);
     setShowSuggestions(true);
     toast({
       title: "Nova consulta",
-      description: "O contexto será renovado na próxima consulta.",
+      description: "Digite um novo tema para buscar no catálogo.",
     });
   };
 
@@ -173,18 +173,18 @@ const BuscaPlanoInterface = () => {
       <div className="flex-1 relative min-h-0">
         <ScrollArea className="h-full">
           <div className="p-3 sm:p-4 space-y-3 sm:space-y-4 max-w-4xl mx-auto pb-4">
-            {!trial.isSubscribed && (
-              <TrialLimitBanner
-                usageCount={trial.usageCount}
-                limit={trial.limit}
-                hasReachedLimit={trial.hasReachedLimit}
-                featureLabel="buscas"
-                isLoading={trial.isLoading}
-              />
+            {!isSubscribed && (
+              <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+                <Lock className="h-4 w-4 mt-0.5 text-amber-700 shrink-0" />
+                <div>
+                  <p className="font-medium">Recurso para assinantes ativos</p>
+                  <p className="text-muted-foreground">Ative sua assinatura para buscar e abrir os planos de ação.</p>
+                </div>
+              </div>
             )}
             
             {messages.length === 0 ? (
-                (!(profile?.seen_guides as any)?.plano || tourActive) ? (
+                (!seenGuides.plano || tourActive) ? (
                   <FirstTimeGuide
                     guideKey="plano"
                     icon={<Target className="h-8 w-8 text-amber-600" />}
@@ -203,7 +203,7 @@ const BuscaPlanoInterface = () => {
                     ctaText="Buscar plano de ação"
                     onDismiss={async () => {
                       if (user && !tourActive) {
-                        const current = (profile?.seen_guides as any) || {};
+                        const current = seenGuides;
                         await supabase.from('profiles').update({ seen_guides: { ...current, plano: true } }).eq('user_id', user.id);
                         await refreshProfile();
                       }
@@ -212,7 +212,7 @@ const BuscaPlanoInterface = () => {
                       setNewMessage(text);
                       setShowSuggestions(false);
                       if (user && !tourActive) {
-                        const current = (profile?.seen_guides as any) || {};
+                        const current = seenGuides;
                         supabase.from('profiles').update({ seen_guides: { ...current, plano: true } }).eq('user_id', user.id).then(() => refreshProfile());
                         setTimeout(() => {
                           const form = document.querySelector('.composer-container form') as HTMLFormElement | null;
@@ -270,9 +270,13 @@ const BuscaPlanoInterface = () => {
                       </div>
                     </div>
                     <div className="bg-muted rounded-lg px-3 sm:px-4 py-2 sm:py-3 max-w-[80%] chat-message-content">
-                      {msg.error_message ? <p className="text-sm text-destructive">{msg.error_message}</p> : msg.response_json ? <div className="text-sm whitespace-pre-wrap break-words text-overflow-anywhere">
-                          {formatMessageContent(typeof msg.response_json === 'string' ? msg.response_json : msg.response_json?.output || msg.response_json?.response || JSON.stringify(msg.response_json, null, 2))}
-                        </div> : <p className="text-sm text-muted-foreground">Sem resposta</p>}
+                      {msg.error_message ? (
+                        <p className="text-sm text-destructive">{msg.error_message}</p>
+                      ) : msg.response_json ? (
+                        <PlanoResponseContent value={msg.response_json} />
+                      ) : (
+                        <p className="text-sm text-muted-foreground">Sem resposta</p>
+                      )}
                       <span className="text-xs text-muted-foreground mt-1 block">
                         {new Date(msg.created_at).toLocaleTimeString('pt-BR', {
                     hour: '2-digit',
@@ -288,7 +292,7 @@ const BuscaPlanoInterface = () => {
       </div>
 
       {/* Suggestions above composer */}
-      {showSuggestions && !trial.hasReachedLimit && (
+      {showSuggestions && isSubscribed && (
         <div className="px-4 sm:px-6 md:px-8 pb-2 flex-shrink-0 animate-fade-in">
           <div className="flex gap-2 overflow-x-auto max-w-4xl mx-auto scrollbar-none">
             {[
@@ -322,14 +326,14 @@ const BuscaPlanoInterface = () => {
         <div className="w-full px-3 sm:px-4 md:px-6">
           <form onSubmit={handleSendMessage} className="flex gap-2 sm:gap-3 items-end mx-[30px]">
             <div className="flex-1 min-w-0 w-full">
-              <AutoTextarea value={newMessage} onChange={e => setNewMessage(e.target.value)} placeholder="Descreva o quadro clínico do paciente..." disabled={isLoading || trial.hasReachedLimit} minRows={isMobile ? 1 : 2} maxRows={isMobile ? 4 : 6} className="w-full max-w-full text-base resize-none" onKeyDown={e => {
+              <AutoTextarea value={newMessage} onChange={e => setNewMessage(e.target.value)} maxLength={1000} placeholder="Informe o tema do plano, sem nome ou iniciais do paciente..." disabled={isLoading || !isSubscribed} minRows={isMobile ? 1 : 2} maxRows={isMobile ? 4 : 6} className="w-full max-w-full text-base resize-none" onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !isMobile) {
                 e.preventDefault();
                 handleSendMessage(e);
               }
             }} />
             </div>
-            <Button type="submit" disabled={!newMessage.trim() || isLoading || trial.hasReachedLimit} size="icon" variant="cta" className="touch-target flex-shrink-0 h-11 w-11" aria-label="Enviar mensagem">
+            <Button type="submit" disabled={!newMessage.trim() || isLoading || !isSubscribed} size="icon" variant="cta" className="touch-target flex-shrink-0 h-11 w-11" aria-label="Enviar mensagem">
               {isLoading ? <RefreshCw className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
             </Button>
           </form>
@@ -337,4 +341,33 @@ const BuscaPlanoInterface = () => {
       </div>
     </div>;
 };
+
+function PlanoResponseContent({ value }: { value: unknown }) {
+  const structured = asPlanoSearchResponse(value);
+  if (structured) {
+    if (structured.status === 'no_match') {
+      return <p className="text-sm text-muted-foreground">{structured.message}</p>;
+    }
+    return (
+      <div className="space-y-2 min-w-0">
+        {structured.results.map((result) => <PlanoResultCard key={result.id} result={result} />)}
+      </div>
+    );
+  }
+
+  const legacy = value as { output?: unknown; response?: unknown };
+  const text = typeof value === 'string'
+    ? value
+    : typeof legacy?.output === 'string'
+      ? legacy.output
+      : typeof legacy?.response === 'string'
+        ? legacy.response
+        : JSON.stringify(value, null, 2);
+  return (
+    <div className="text-sm whitespace-pre-wrap break-words text-overflow-anywhere">
+      {formatMessageContent(text)}
+    </div>
+  );
+}
+
 export default BuscaPlanoInterface;

@@ -124,17 +124,23 @@ function labelMediaForLLM(kind: ConversationInput['kind'], text: string): string
 export interface ConversationInput {
   kind: 'text' | 'audio' | 'image' | 'document' | 'interactive';
   text: string;                                   // texto derivado (transcrição/descrição) ou body
+  requestId?: string;                              // wamid para idempotência da busca
   replyId?: string;                               // id de botão/lista (interactive)
   audio?: { bytes: Uint8Array; mimeType: string }; // bytes do áudio (p/ upload no Storage)
 }
 
-function clinicalTools(nomePsicologo?: string): ChatTool[] {
+function clinicalTools(userId: string, requestId: string, nomePsicologo?: string): ChatTool[] {
   return [
     {
       name: 'plano_de_acao',
       description: 'Busca planos de ação do catálogo para o tema/foco informado.',
       parameters: USER_QUERY_SCHEMA,
-      handler: (a) => planoDeAcao({ user_query: String(a.user_query ?? ''), nome_psicologo: nomePsicologo }),
+      handler: (a) => planoDeAcao({
+        user_query: String(a.user_query ?? ''),
+        user_id: userId,
+        request_id: requestId,
+        nome_psicologo: nomePsicologo,
+      }),
     },
     {
       name: 'buscar_artigos',
@@ -154,6 +160,7 @@ export async function handleConversation(opts: {
   input: ConversationInput;
 }): Promise<void> {
   const { supabase, phone, userId, displayName, allowed, input } = opts;
+  const requestId = input.requestId ?? crypto.randomUUID();
   const session = await getSession(supabase, phone);
   const mode = session?.mode ?? null;
   const lockedId = session?.locked_patient_id ?? null;
@@ -378,7 +385,7 @@ export async function handleConversation(opts: {
       `NOVO RELATO DA SESSÃO:\n${relato}`;
 
     const result = await chat({
-      task: 'clinico', personaSlug: CLINICO_WA, userText, tools: clinicalTools(displayName), shadowKey: phone,
+      task: 'clinico', personaSlug: CLINICO_WA, userText, tools: clinicalTools(userId, requestId, displayName), shadowKey: phone,
     });
     await logWaMessage(supabase, phone, 'ai', result.text, result.usage);
 
@@ -476,8 +483,12 @@ export async function handleConversation(opts: {
       await askExit('Sobre qual tema/foco você quer o plano de ação?');
       return;
     }
-    const query = `Paciente ${patient.initials}${patient.main_complaint ? `, queixa: ${patient.main_complaint}` : ''}. Foco do plano: ${theme}`;
-    const plan = await planoDeAcao({ user_query: query, nome_psicologo: displayName });
+    const plan = await planoDeAcao({
+      user_query: theme,
+      user_id: userId,
+      request_id: requestId,
+      nome_psicologo: displayName,
+    });
     await sendText(phone, plan);
     await logWaMessage(supabase, phone, 'ai', plan);
     if (allowed) {
@@ -504,7 +515,7 @@ export async function handleConversation(opts: {
     }
     const result = await chat({
       task: 'clinico', personaSlug: CLINICO_WA, userText: labelMediaForLLM(input.kind, text),
-      threadId: session?.thread_id ?? undefined, tools: clinicalTools(displayName), shadowKey: phone,
+      threadId: session?.thread_id ?? undefined, tools: clinicalTools(userId, requestId, displayName), shadowKey: phone,
     });
     if (result.threadId && result.threadId !== session?.thread_id) {
       await patchSession(supabase, phone, { thread_id: result.threadId, kind: 'clinico' });

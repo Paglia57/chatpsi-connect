@@ -49,6 +49,7 @@ async function isValidSignature(appSecret: string, header: string | null, rawBod
 type MessageKind = 'text' | 'audio' | 'image' | 'document' | 'interactive';
 
 interface IncomingMessage {
+  id: string;
   from: string;
   senderName: string;
   type: MessageKind;
@@ -73,31 +74,32 @@ function extractMessages(payload: any): IncomingMessage[] {
       }
       const messages = Array.isArray(value?.messages) ? value.messages : [];
       for (const msg of messages) {
-        if (!msg?.from) continue;
+        if (!msg?.from || !msg?.id) continue;
+        const id = String(msg.id);
         const from = String(msg.from);
         const senderName = nameByWaId.get(from) ?? '';
 
         if (msg.type === 'text' && msg?.text?.body) {
-          out.push({ from, senderName, type: 'text', body: String(msg.text.body) });
+          out.push({ id, from, senderName, type: 'text', body: String(msg.text.body) });
         } else if (msg.type === 'audio') {
           const mediaId = msg.audio?.id ?? msg.voice?.id;
-          if (mediaId) out.push({ from, senderName, type: 'audio', mediaId: String(mediaId) });
+          if (mediaId) out.push({ id, from, senderName, type: 'audio', mediaId: String(mediaId) });
         } else if (msg.type === 'image' && msg.image?.id) {
           out.push({
-            from, senderName, type: 'image',
+            id, from, senderName, type: 'image',
             mediaId: String(msg.image.id),
             caption: msg.image.caption ? String(msg.image.caption) : undefined,
           });
         } else if (msg.type === 'document' && msg.document?.id) {
           out.push({
-            from, senderName, type: 'document',
+            id, from, senderName, type: 'document',
             mediaId: String(msg.document.id),
             caption: msg.document.caption ? String(msg.document.caption) : undefined,
           });
         } else if (msg.type === 'interactive') {
           const it = msg.interactive;
           const replyId = it?.button_reply?.id ?? it?.list_reply?.id;
-          if (replyId) out.push({ from, senderName, type: 'interactive', replyId: String(replyId) });
+          if (replyId) out.push({ id, from, senderName, type: 'interactive', replyId: String(replyId) });
         }
         // Demais tipos (status, etc.) são ignorados.
       }
@@ -187,6 +189,7 @@ async function processMessage(supabase: any, msg: IncomingMessage): Promise<void
   const input: ConversationInput = {
     kind: msg.type,
     text: derived.text,
+    requestId: msg.id,
     replyId: msg.replyId,
     audio: derived.audio,
   };

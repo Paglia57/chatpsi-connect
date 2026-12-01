@@ -4,7 +4,7 @@
 import { defaultModel } from "./config.ts";
 
 const OPENAI_BASE = "https://api.openai.com/v1";
-const EMBED_MODEL = "text-embedding-3-small"; // 1536 dimensões
+export const EMBED_MODEL = "text-embedding-3-small"; // 1536 dimensões
 
 function apiKey(): string {
   const k = Deno.env.get("OPENAI_API_KEY");
@@ -12,8 +12,8 @@ function apiKey(): string {
   return k;
 }
 
-/** Gera o embedding de um texto (vetor de 1536 floats). */
-export async function embed(text: string): Promise<number[]> {
+/** Gera o embedding de um texto e expõe o consumo para telemetria. */
+export async function embedWithUsage(text: string): Promise<{ vector: number[]; inputTokens?: number }> {
   const input = (text ?? "").slice(0, 8000); // teto de segurança
   const res = await fetch(`${OPENAI_BASE}/embeddings`, {
     method: "POST",
@@ -27,7 +27,15 @@ export async function embed(text: string): Promise<number[]> {
   const data = await res.json();
   const vec = data?.data?.[0]?.embedding;
   if (!Array.isArray(vec)) throw new Error("Embedding inválido retornado pela OpenAI");
-  return vec as number[];
+  return {
+    vector: vec as number[],
+    inputTokens: typeof data?.usage?.prompt_tokens === "number" ? data.usage.prompt_tokens : undefined,
+  };
+}
+
+/** Compatibilidade para consumidores que precisam somente do vetor. */
+export async function embed(text: string): Promise<number[]> {
+  return (await embedWithUsage(text)).vector;
 }
 
 /** Completion simples (texto → texto), para condensar/gerar resumo de fallback. */

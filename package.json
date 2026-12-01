@@ -8,9 +8,10 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
-    "test": "npm run test:evolution && npm run test:onboarding",
+    "test": "npm run test:evolution && npm run test:onboarding && npm run test:planos",
     "test:evolution": "node --test --experimental-strip-types src/lib/evolutionParser.test.ts",
     "test:onboarding": "node scripts/test-onboarding-celebration.mjs",
+    "test:planos": "node --test --experimental-strip-types supabase/functions/_shared/planos-acao/search-planos.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

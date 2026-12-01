@@ -1,149 +1,106 @@
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.55.0";
+import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.55.0';
+import { z } from 'https://esm.sh/zod@3.25.76';
+import { EMBED_MODEL, embedWithUsage } from '../_shared/llm/embeddings.ts';
+import { SupabasePlanSearchRepository } from '../_shared/planos-acao/supabase-repository.ts';
+import { PlanSearchError, searchPlanosDeAcao } from '../_shared/planos-acao/search-planos.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
+const requestSchema = z.object({
+  request_id: z.string().uuid(),
+  input_text: z.string().min(2).max(1000),
+});
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+function problem(status: number, code: string, detail: string, requestId?: string): Response {
+  return new Response(JSON.stringify({
+    type: `https://app.chatpsi.com.br/problems/${code}`,
+    title: code,
+    status,
+    detail,
+    ...(requestId ? { request_id: requestId } : {}),
+  }), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/problem+json; charset=utf-8' },
+  });
+}
+
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
+  if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+  if (req.method !== 'POST') return problem(405, 'method_not_allowed', 'Use POST para realizar a busca.');
 
+  let requestId: string | undefined;
   try {
-    const authHeader = req.headers.get('authorization') || '';
-    const jwt = authHeader.replace('Bearer ', '');
-    const { input_text } = await req.json();
-
-    if (!input_text || typeof input_text !== 'string') {
-      return new Response(JSON.stringify({ error: 'Campo obrigatório: input_text (string)' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    const parsed = requestSchema.safeParse(await req.json());
+    if (!parsed.success) {
+      return problem(400, 'invalid_input', 'Informe request_id válido e um tema de 2 a 1000 caracteres.');
     }
-    if (input_text.trim().length === 0) {
-      return new Response(JSON.stringify({ error: 'input_text não pode estar vazio' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-    }
-    if (input_text.length > 5000) {
-      return new Response(JSON.stringify({ error: 'input_text muito longo (máximo 5000 caracteres)' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-    }
+    requestId = parsed.data.request_id;
 
-    const supabaseUser = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_ANON_KEY')!,
-      { global: { headers: { Authorization: authHeader } } }
-    );
+    const authHeader = req.headers.get('authorization') ?? '';
+    const jwt = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    if (!jwt) return problem(401, 'unauthorized', 'Usuário não autenticado.', requestId);
 
-    const { data: { user }, error: authError } = await supabaseUser.auth.getUser(jwt);
-    if (authError || !user) {
-      return new Response(JSON.stringify({ error: 'Usuário não autenticado' }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+      return problem(500, 'server_misconfigured', 'Serviço temporariamente indisponível.', requestId);
     }
 
-    const userId = user.id;
-    console.log('Busca Plano request from user:', userId);
-
-    const supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-    );
-
-    // Send to n8n webhook with extended timeout
-    const webhookUrl = 'https://webhook.seconsult.com.br/webhook/buscaplano';
-    console.log('Sending request to n8n webhook...');
-    
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 120000); // 120s timeout
-
-    const webhookResponse = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-App-Source': 'lovable',
-      },
-      body: JSON.stringify({ input: input_text, user_id: userId }),
-      signal: controller.signal,
+    const userClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
     });
-    clearTimeout(timeoutId);
+    const { data: { user }, error: authError } = await userClient.auth.getUser(jwt);
+    if (authError || !user) return problem(401, 'unauthorized', 'Usuário não autenticado.', requestId);
 
-    const statusCode = webhookResponse.status;
-    console.log('Webhook response status:', statusCode);
-    
-    let responseData: any = null;
-    let errorMessage: string | null = null;
-
-    try {
-      const responseText = await webhookResponse.text();
-      console.log('Response text raw:', responseText.substring(0, 500));
-      responseData = responseText ? JSON.parse(responseText) : null;
-    } catch (e) {
-      errorMessage = `Failed to parse webhook response: ${e.message}`;
-      console.error(errorMessage);
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const { data: profile, error: profileError } = await adminClient
+      .from('profiles')
+      .select('subscription_active')
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (profileError) throw profileError;
+    if (!profile?.subscription_active) {
+      return problem(403, 'subscription_required', 'Esta ferramenta está disponível para assinantes ativos.', requestId);
     }
 
-    if (!webhookResponse.ok) {
-      errorMessage = `Webhook returned status ${statusCode}`;
-    }
-
-    // Extract output from n8n response with fallback for multiple key names
-    let outputText = '';
-    let threadId: string | null = null;
-    let sourceField = 'none';
-
-    function extractFromItem(item: any): { text: string; thread: string | null; field: string } {
-      for (const key of ['output', 'response']) {
-        if (item[key] && typeof item[key] === 'string') return { text: item[key], thread: item.threadId || item.thread_id || null, field: key };
-        if (item.body?.[key] && typeof item.body[key] === 'string') return { text: item.body[key], thread: item.body?.threadId || item.body?.thread_id || null, field: `body.${key}` };
-        if (item.data?.[key] && typeof item.data[key] === 'string') return { text: item.data[key], thread: item.data?.threadId || item.data?.thread_id || null, field: `data.${key}` };
-      }
-      return { text: '', thread: null, field: 'none' };
-    }
-
-    if (Array.isArray(responseData) && responseData.length > 0) {
-      const r = extractFromItem(responseData[0]);
-      outputText = r.text; threadId = r.thread; sourceField = r.field;
-      console.log('Format: array, field:', sourceField);
-    } else if (responseData && typeof responseData === 'object') {
-      const r = extractFromItem(responseData);
-      outputText = r.text; threadId = r.thread; sourceField = r.field;
-      console.log('Format: object, field:', sourceField);
-    } else if (typeof responseData === 'string' && responseData.trim().length > 0) {
-      outputText = responseData;
-      sourceField = 'raw_string';
-      console.log('Format: raw string');
-    }
-
-    console.log('Extracted output length:', outputText.length, 'field:', sourceField, 'threadId:', threadId);
-
-    // Save to history
-    await supabaseAdmin.from('plano_chat_history').insert({
-      user_id: userId,
-      thread_sent: threadId,
-      input_text,
-      http_status: statusCode,
-      response_json: { output: outputText },
-      error_message: errorMessage,
+    const outcome = await searchPlanosDeAcao({
+      requestId,
+      userId: user.id,
+      channel: 'app',
+      query: parsed.data.input_text,
+    }, {
+      repository: new SupabasePlanSearchRepository(adminClient),
+      embeddingProvider: { model: EMBED_MODEL, embed: embedWithUsage },
+      threshold: Number(Deno.env.get('PLANO_MATCH_THRESHOLD') ?? '0.35'),
     });
 
-    if (webhookResponse.ok && outputText) {
-      console.log('Plano gerado com sucesso, length:', outputText.length);
-      return new Response(
-        JSON.stringify({ success: true, response: { output: outputText } }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    } else {
-      return new Response(
-        JSON.stringify({ success: false, error: errorMessage || 'Erro ao processar requisição', status: statusCode }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    return json({
+      request_id: outcome.request_id,
+      status: outcome.status,
+      results: outcome.results,
+      ...(outcome.message ? { message: outcome.message } : {}),
+    });
+  } catch (error) {
+    if (error instanceof PlanSearchError) {
+      return problem(error.status, error.code, error.message, requestId);
     }
-
-  } catch (e) {
-    console.error('Error in busca_plano_dispatch:', e);
-    return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : 'Erro ao processar requisição' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
+    console.error('busca_plano_dispatch failed', {
+      request_id: requestId,
+      error: error instanceof Error ? error.message : 'unknown',
+    });
+    return problem(500, 'internal_error', 'Não foi possível buscar os planos de ação agora.', requestId);
   }
 });

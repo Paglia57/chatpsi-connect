@@ -144,13 +144,13 @@ AS $$
     p.titulo,
     p.resumo,
     p.link,
-    1 - (p.embedding <=> query_embedding) AS similarity
+    1 - (p.embedding OPERATOR(public.<=>) query_embedding) AS similarity
   FROM public.planos_de_acao p
   WHERE p.ativo = true
     AND NULLIF(btrim(p.titulo), '') IS NOT NULL
     AND p.link ~ '^https://'
     AND p.embedding IS NOT NULL
-    AND 1 - (p.embedding <=> query_embedding) >= match_threshold
-  ORDER BY p.embedding <=> query_embedding
+    AND 1 - (p.embedding OPERATOR(public.<=>) query_embedding) >= match_threshold
+  ORDER BY p.embedding OPERATOR(public.<=>) query_embedding
   LIMIT LEAST(GREATEST(match_count, 1), 3);
 $$;

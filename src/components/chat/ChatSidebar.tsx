@@ -335,7 +335,7 @@ const ChatSidebar = () => {
                 <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-80 p-0 bg-sidebar-background">
+            <SheetContent side="left" className="w-80 p-0 bg-sidebar">
               <SidebarNavContent onNavigate={() => setMobileOpen(false)} />
             </SheetContent>
           </Sheet>

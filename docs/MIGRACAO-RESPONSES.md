@@ -1,5 +1,10 @@
 # Migração do gateway `chat()`: Assistants → Responses API
 
+> Atualização 2026-12-17: o modelo de geração passa a ser `gpt-6-luna`.
+> Consulte [a publicação do GPT-6 Luna](MODELO-GPT-6-LUNA.md), incluindo o secret
+> `LLM_DEFAULT_MODEL` que prevalece sobre o padrão do código. O backend atual é
+> sempre Responses; as instruções antigas de retorno a Assistants abaixo são históricas.
+
 A OpenAI **Assistants API é desligada em ago/2026**. Esta etapa troca a implementação
 interna do gateway `_shared/llm` de Assistants v2 para a **Responses API**, mantendo a
 **mesma interface `chat()`**. A troca é por env (`LLM_BACKEND`), com modo sombra para

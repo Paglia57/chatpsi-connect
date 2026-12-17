@@ -1,7 +1,7 @@
 // Embeddings e completions auxiliares, isolados para serem trocáveis de provedor depois.
 // Usados pelo catálogo de planos de ação (pgvector) e pela extração/condensação de resumo.
 
-import { defaultModel } from "./config.ts";
+import { chatModelOptions } from "./config.ts";
 
 const OPENAI_BASE = "https://api.openai.com/v1";
 export const EMBED_MODEL = "text-embedding-3-small"; // 1536 dimensões
@@ -44,7 +44,7 @@ export async function complete(prompt: string, opts?: { model?: string }): Promi
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey()}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: opts?.model ?? defaultModel(),
+      ...chatModelOptions(opts?.model),
       messages: [{ role: "user", content: prompt }],
     }),
   });

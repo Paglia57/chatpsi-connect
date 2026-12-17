@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { getPersona } from "../_shared/personas/resolve.ts";
+import { chatModelOptions } from "../_shared/llm/config.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -147,7 +148,7 @@ Reescreva o prontuário aplicando a melhoria solicitada. MANTENHA OBRIGATORIAMEN
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        ...chatModelOptions(),
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },

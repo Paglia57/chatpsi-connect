@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { getPersona } from "../_shared/personas/resolve.ts";
-import { defaultModel, getBackend } from "../_shared/llm/config.ts";
+import { chatModelOptions, defaultModel, getBackend } from "../_shared/llm/config.ts";
 import { asPreviousResponseId, chatStreamViaResponses } from "../_shared/llm/responses.ts";
 
 const corsHeaders = {
@@ -366,7 +366,7 @@ Gere a evolução clínica completa seguindo a estrutura obrigatória, adaptando
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        ...chatModelOptions(),
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },

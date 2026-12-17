@@ -14,9 +14,25 @@ export function getBackend(): LlmBackend {
   return resolveBackend(Deno.env.get("LLM_BACKEND"));
 }
 
-/** Modelo default para a Responses API quando a persona não traz model_hint. */
+/** Modelo de geração compartilhado por chat, evoluções e planejamento. */
 export function defaultModel(): string {
-  return Deno.env.get("LLM_DEFAULT_MODEL") ?? "gpt-4.1-mini";
+  return Deno.env.get("LLM_DEFAULT_MODEL")?.trim() || "gpt-6-luna";
+}
+
+/** Mantém a geração sem raciocínio adicional, como no modelo anterior. */
+export function chatModelOptions(model = defaultModel()) {
+  return {
+    model,
+    ...(model === "gpt-6-luna" ? { reasoning_effort: "none" as const } : {}),
+  };
+}
+
+/** Responses usa um campo diferente de Chat Completions para o raciocínio. */
+export function responsesModelOptions(model = defaultModel()) {
+  return {
+    model,
+    ...(model === "gpt-6-luna" ? { reasoning: { effort: "none" as const } } : {}),
+  };
 }
 
 /**

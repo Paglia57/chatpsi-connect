@@ -5,7 +5,7 @@
 
 import { getPersona } from "../personas/resolve.ts";
 import { embed } from "../llm/embeddings.ts";
-import { defaultModel } from "../llm/config.ts";
+import { chatModelOptions, defaultModel } from "../llm/config.ts";
 
 const OPENAI_BASE = "https://api.openai.com/v1";
 const MATCH_THRESHOLD = Number(Deno.env.get("PLANO_MATCH_THRESHOLD") ?? "0.35");
@@ -25,7 +25,7 @@ async function chatJSON(system: string, user: string, model: string): Promise<st
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model,
+      ...chatModelOptions(model),
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
       response_format: { type: "json_object" },
     }),

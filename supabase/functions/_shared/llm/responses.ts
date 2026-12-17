@@ -7,6 +7,7 @@
 
 import type { ChatContentPart, ChatOptions, ChatResult, ChatTool, ResolvedChat } from "./types.ts";
 import { executeTool, toolsToMap } from "./toolrunner.ts";
+import { responsesModelOptions } from "./config.ts";
 
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
 const MAX_TOOL_ROUNDS = 6;
@@ -91,7 +92,7 @@ export async function chatViaOpenAIResponses(opts: ChatOptions, resolved: Resolv
   const toolsFields = toolsPayload ? { tools: toolsPayload, tool_choice: "auto" } : {};
 
   let resp = await responsesRequest({
-    model: resolved.model,
+    ...responsesModelOptions(resolved.model),
     instructions: resolved.instructions,
     input: buildInitialInput(opts),
     previous_response_id: asPreviousResponseId(opts.threadId),
@@ -114,7 +115,7 @@ export async function chatViaOpenAIResponses(opts: ChatOptions, resolved: Resolv
       })),
     );
     resp = await responsesRequest({
-      model: resolved.model,
+      ...responsesModelOptions(resolved.model),
       instructions: resolved.instructions,
       previous_response_id: resp.id,
       input: outputs,
@@ -144,7 +145,7 @@ export async function chatStreamViaResponses(
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: resolved.model,
+      ...responsesModelOptions(resolved.model),
       instructions: resolved.instructions,
       input: buildInitialInput(opts),
       previous_response_id: asPreviousResponseId(opts.threadId),
